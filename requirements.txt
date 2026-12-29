@@ -1,0 +1,7 @@
+torch
+transformers
+soundfile
+scipy
+numpy
+jiwer
+whisper-normalizer
