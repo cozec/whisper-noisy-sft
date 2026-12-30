@@ -6,6 +6,10 @@
 Data: train on LibriSpeech train-clean-100, select checkpoints on 200 dev-clean utterances,
 test on all of test-clean. Noise is ESC-50 with disjoint classes for train, dev and test.
 
+> **Correction:** the RL runs below scored sampled transcripts without Whisper's
+> `<|notimestamps|>` prompt token, so they do not show whether the reward helps. A corrected
+> experiment is in progress. The base, SFT and control results are unaffected.
+
 ## Test WER (%)
 
 | Model | -5 dB | 0 dB | 5 dB | 10 dB | Mean |
