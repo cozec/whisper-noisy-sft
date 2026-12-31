@@ -14,6 +14,7 @@ SPLITS = {
     "train": ROOT / "LibriSpeech/train-clean-100",
     "dev": ROOT / "LibriSpeech/dev-clean",
     "test": ROOT / "LibriSpeech/test-clean",
+    "test-other": ROOT / "LibriSpeech/test-other",
 }
 
 
@@ -42,7 +43,7 @@ def noise_files(split):
     random.Random(0).shuffle(classes)
     keep = set(
         {"test": classes[:10], "dev": classes[10:15], "train": classes[15:]}[
-            split
+            split.removesuffix("-other")
         ]
     )
     return [base / "audio" / r["filename"] for r in rows

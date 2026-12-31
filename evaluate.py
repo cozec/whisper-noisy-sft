@@ -42,7 +42,8 @@ def main():
     """Command-line entry point."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=MODEL)
-    parser.add_argument("--split", default="test", choices=("dev", "test"))
+    parser.add_argument("--split", default="test",
+                        choices=("dev", "test", "test-other"))
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--dump", help="write per-utterance results here")
     args = parser.parse_args()

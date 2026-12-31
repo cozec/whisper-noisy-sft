@@ -1,6 +1,7 @@
 """Paired bootstrap over speakers for the mean-WER difference of two models.
 
 Usage: python ci.py logs/a.json logs/b.json  (files from evaluate.py --dump)
+Several seeds: python ci.py a1.json a2.json --vs b1.json b2.json
 """
 
 import json
@@ -35,7 +36,20 @@ def mean_wer(errors, words, pick):
 
 def main():
     """Print WER(b) - WER(a) with a 95% interval."""
-    a, b = counts(sys.argv[1]), counts(sys.argv[2])
+    args = sys.argv[1:]
+    cut = args.index("--vs") if "--vs" in args else 1
+    names_a, names_b = args[:cut], args[cut:]
+    names_b = [x for x in names_b if x != "--vs"]
+    runs_a = [counts(x) for x in names_a]
+    runs_b = [counts(x) for x in names_b]
+    everyone = np.arange(len(runs_a[0][0]))
+    if len(runs_a) == len(runs_b) > 1:
+        for x, y, run_a, run_b in zip(names_a, names_b, runs_a, runs_b):
+            diff = mean_wer(*run_b, everyone) - mean_wer(*run_a, everyone)
+            print(f"  {y} - {x}: {100 * diff:+.2f}")
+    # Average errors over seeds; the reference words are the same.
+    a = np.mean([r[0] for r in runs_a], axis=0), runs_a[0][1]
+    b = np.mean([r[0] for r in runs_b], axis=0), runs_b[0][1]
     n = len(a[0])
     rng = np.random.default_rng(0)
     diffs = []
@@ -44,7 +58,7 @@ def main():
         diffs.append(mean_wer(*b, pick) - mean_wer(*a, pick))
     point = mean_wer(*b, np.arange(n)) - mean_wer(*a, np.arange(n))
     low, high = np.percentile(diffs, [2.5, 97.5])
-    print(f"{sys.argv[2]} - {sys.argv[1]}: {100 * point:+.2f} points "
+    print(f"{"+".join(names_b)} - {"+".join(names_a)}: {100 * point:+.2f} points "
           f"(95% CI {100 * low:+.2f} to {100 * high:+.2f}, {n} speakers)")
 
 

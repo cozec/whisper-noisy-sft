@@ -1,16 +1,83 @@
 # RL fine-tuning of Whisper for noisy speech
 
-`openai/whisper-base.en`, supervised fine-tuning (SFT), then self-critical sequence training
-(reward = negative word error rate of sampled transcripts, greedy transcript as baseline).
+`openai/whisper-base.en`, supervised fine-tuning (SFT) with cross-entropy (CE), then training that
+targets word errors directly. **Minimum word error rate (MWER) training lowered WER by 0.68 points
+on test-other and 0.54 on test-clean compared with a CE control on the same batches, in all three
+seeds.** An earlier self-critical RL experiment had a bug and is kept below for the record.
 
-Data: train on LibriSpeech train-clean-100, select checkpoints on 200 dev-clean utterances,
-test on all of test-clean. Noise is ESC-50 with disjoint classes for train, dev and test.
+Data: train on LibriSpeech train-clean-100, select checkpoints on dev-clean utterances,
+test on all of test-other and test-clean. Noise is ESC-50 with disjoint classes for train, dev and test.
 
-> **Correction:** the RL runs below scored sampled transcripts without Whisper's
-> `<|notimestamps|>` prompt token, so they do not show whether the reward helps. A corrected
-> experiment is in progress. The base, SFT and control results are unaffected.
+## MWER training
 
-## Test WER (%)
+For each clip, sample 8 transcripts at temperature 0.5 and drop duplicates. The loss is the
+expected number of word errors over them, plus a small cross-entropy term:
+
+    loss = sum_i p_i * (errors_i - mean_errors) + 0.1 * CE
+
+`p_i` is the model's probability of transcript `i`, renormalized over the samples.
+
+1. **Converge SFT first**, so that extra training steps are not an easy gain: up to 6000 more steps
+   with the learning rate decaying from 1e-5. Best dev WER was at step 4500.
+2. **Pilot on dev:** three learning rates for each method, 600 steps. Go on only if MWER wins by at
+   least 0.1 points (it won by 0.13).
+3. **Final:** 1500 steps, batch 4, SNR -8 to 5 dB, three seeds per method. For each seed both
+   methods get identical audio, confirmed by checksum. Checkpoints are chosen on 500 dev clips.
+4. **Test once.** The success criterion was fixed before training: on test-other, a 95% interval
+   below zero and a gain in all three seeds. Both were met.
+
+### Results (WER %, average of three seeds)
+
+| test-other (new, harder) | -5 dB | 0 dB | 5 dB | 10 dB | Mean |
+|---|---|---|---|---|---|
+| Converged SFT | 46.6 | 29.5 | 19.3 | 14.3 | 27.4 |
+| + CE control | 45.9 | 29.5 | 19.2 | 14.3 | 27.2 |
+| + MWER | 44.0 | 28.8 | 19.2 | 14.2 | 26.5 |
+
+| test-clean | -5 dB | 0 dB | 5 dB | 10 dB | Mean |
+|---|---|---|---|---|---|
+| Converged SFT | 28.9 | 14.2 | 7.9 | 6.1 | 14.3 |
+| + CE control | 28.8 | 14.3 | 7.9 | 5.9 | 14.3 |
+| + MWER | 27.1 | 14.0 | 7.9 | 5.7 | 13.7 |
+
+MWER minus CE, mean WER in points:
+
+| Test set | Seed 0 | Seed 1 | Seed 2 | Average | 95% CI |
+|---|---|---|---|---|---|
+| test-other | -0.42 | -0.82 | -0.79 | **-0.68** | -1.07 to -0.33 |
+| test-clean | -0.52 | -0.68 | -0.43 | **-0.54** | -0.85 to -0.30 |
+
+Intervals are from a paired bootstrap over speakers (33 in test-other, 40 in test-clean).
+
+### Limits
+
+- The gain is small, and 70 to 80% of it is at -5 dB. At 5 dB there is almost none.
+- The CE control did not improve on its starting model in seeds 1 and 2, so checkpoint selection
+  kept the starting model. There the comparison is MWER against no further training.
+- Batches and step counts match, compute does not: an MWER step takes about 4 times as long.
+- Each method uses its own best learning rate from the dev pilot (CE 3e-6, MWER 1e-6).
+- The interval resamples test speakers, with errors averaged over three seeds. Training variation
+  is shown only by the per-seed differences.
+- test-clean had been scored in earlier experiments; test-other had not.
+
+### Reproduce
+
+Needs test-other as well: https://www.openslr.org/resources/12/test-other.tar.gz. `run_v2.py`
+starts from the `runs/sft` and `runs/ctrl_sft` checkpoints (see Run). It first checks that `runs/sft`
+scores 15.25% on test-clean; remove that check if you retrain, because the label fix described below
+changes the score slightly. All stages took about 19 hours on an Apple M5.
+
+    python check_rl.py runs/ctrl_sft    # checks the losses first
+    python run_v2.py
+
+## First experiment: self-critical RL (superseded)
+
+> **Correction:** these RL runs scored sampled transcripts without Whisper's `<|notimestamps|>`
+> prompt token, so they do not show whether the reward helps. The bug is now fixed in `train.py`,
+> along with a duplicated start token in the CE labels, so the commands below will not reproduce
+> these numbers exactly. The base, SFT and control scores are valid for the models as trained.
+
+### Test WER (%)
 
 | Model | -5 dB | 0 dB | 5 dB | 10 dB | Mean |
 |---|---|---|---|---|---|
@@ -23,11 +90,11 @@ test on all of test-clean. Noise is ESC-50 with disjoint classes for train, dev 
 SFT + RL minus SFT, mean WER: -0.56 points (95% CI -0.92 to -0.20, paired bootstrap over
 the 40 test speakers).
 
-**The RL reward does not explain this gain.** Both controls continue from the SFT checkpoint
+**Extra training explains this gain, not the (wrongly scored) reward.** Both controls continue from the SFT checkpoint
 for 2000 steps without the reward. The matched one uses the RL run's batches, batch size and
 learning rate. SFT + RL minus the matched control: -0.04 points (95% CI -0.13 to +0.03).
 Minus the lr 1e-5 control: -0.02 points (95% CI -0.36 to +0.36). The improvement over SFT
-comes from training longer.
+came from training longer.
 
 ## SFT in detail
 
@@ -103,13 +170,14 @@ checkpoint matters. The run had not converged: 2000 more steps lowered mean test
 Decoding is greedy. References and hypotheses go through Whisper's English text normalizer
 before WER is computed. Seeds are fixed, so every model hears the same noisy audio.
 
-## RL stability
+## RL stability (first experiment)
 
 The first RL run (reward only, lr 1e-6) diverged after step 250: dev WER reached 231%, with far
 more words produced than spoken. Adding cross-entropy (weight 0.5) and lowering lr to 5e-7 kept
-dev WER between 9.0% and 9.2%. The RL row is this second run, checkpoint chosen on dev.
+dev WER between 9.0% and 9.2%. The RL row is this second run, checkpoint chosen on dev. Both runs
+had the prompt bug, which may have contributed to the divergence (not tested).
 
-## Caveats
+## Caveats (first experiment)
 
 - One training seed. The interval covers test-speaker sampling, not training variance.
 - The fix was made after the first run had been scored on test.
